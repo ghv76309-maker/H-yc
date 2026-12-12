@@ -1,50 +1,71 @@
-name: Pingus recon 3
+name: Pingus Android build
 
 on:
   workflow_dispatch:
 
 jobs:
-  recon:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 180
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/lib/android || true
+          df -h /
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+
       - name: Clone Pingus
         run: |
           git config --global url."https://github.com/".insteadOf "git://github.com/"
           git clone --recursive --depth 1 https://github.com/Pingus/pingus.git pingus
 
-      - name: build-apk.sh
-        if: always()
-        run: |
-          set +e
-          cd pingus/mk/android
-          echo "=== build-apk.sh ==="; cat scripts/build-apk.sh
-          exit 0
-
-      - name: build-sdl-libs.sh and install-sdl-libs.sh
-        if: always()
-        run: |
-          set +e
-          cd pingus/mk/android
-          echo "=== build-sdl-libs.sh ==="; cat scripts/build-sdl-libs.sh
-          echo "=== install-sdl-libs.sh ==="; cat scripts/install-sdl-libs.sh
-          exit 0
-
-      - name: Android.mk, Manifest, build-audio-libs.sh
-        if: always()
-        run: |
-          set +e
-          cd pingus/mk/android
-          echo "=== app/jni/Android.mk ==="; cat app/jni/Android.mk
-          echo "=== app/AndroidManifest.xml ==="; cat app/AndroidManifest.xml
-          echo "=== build-audio-libs.sh ==="; cat scripts/build-audio-libs.sh
-          exit 0
-
-      - name: Versions from nix/android.nix
-        if: always()
+      - name: Build APK with Nix
+        env:
+          NIXPKGS_ALLOW_UNFREE: "1"
         run: |
           set +e
           cd pingus
-          echo "=== nix/android.nix (url/rev/version/hash lines) ==="
-          grep -n -i -E 'version|url|rev|tag|owner|repo|ndk|platform|build-tools|sdk|api' nix/android.nix | head -60
+          nix build ".#pingus-android" --impure -L -o result > ../nix.log 2>&1
+          echo $? > ../status.txt
           exit 0
+
+      - name: Collect APK
+        if: always()
+        run: |
+          mkdir -p apk-out
+          find -L pingus/result* -name '*.apk' -exec cp {} apk-out/ \; 2>/dev/null || true
+          cp status.txt apk-out/ 2>/dev/null || true
+          gzip -c nix.log > apk-out/nix.log.gz 2>/dev/null || true
+          echo "=== STATUS ==="
+          cat status.txt 2>/dev/null || echo "no status"
+          echo "=== APK ==="
+          ls -la apk-out
+          echo "=== ERRORS ==="
+          grep -n -E 'error:|Error [0-9]|FAILED|fatal|undefined reference|No such file|not found|hash mismatch|unfree|license' nix.log | head -40 || true
+          echo "=== nix.log last 40 ==="
+          tail -n 40 nix.log || true
+
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pingus-apk
+          path: apk-out/
+          if-no-files-found: warn
+
+      - name: Check result
+        if: always()
+        run: |
+          if ls apk-out/*.apk > /dev/null 2>&1; then
+            echo "APK mila"
+          else
+            echo "APK nahi bana"
+            exit 1
+          fi
+          
