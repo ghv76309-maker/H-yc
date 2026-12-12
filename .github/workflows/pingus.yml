@@ -47,7 +47,6 @@ jobs:
           echo "configure exit=$?"
           cmake --build b -j$(nproc) >> $L/gl4es.log 2>&1
           echo "build exit=$?"
-          echo "=== all .a files in gl4es tree ==="; find . -name '*.a' | head
           F=$(find . -name 'libGL.a' | head -1)
           [ -n "$F" ] && cp "$F" $OUT/libGL.a
           ls -la $OUT
@@ -123,17 +122,11 @@ jobs:
         run: |
           set +e
           LIB=ac/source/android/app/src/main/cpp/lib
-          echo "=== required files ==="
           MISSING=0
           for f in gl4es/$ABI/libGL.a sdl2/$ABI/libSDL2.so sdl_image/$ABI/libSDL2_image.so openal/$ABI/libopenal.so openal/$ABI/libc++_shared.so oggvorbis/$ABI/libogg.so oggvorbis/$ABI/libvorbis.so; do
             if [ -s "$LIB/$f" ]; then echo "OK      $f"; else echo "MISSING $f"; MISSING=1; fi
           done
           echo $MISSING > missing.txt
-          for n in gl4es sdl openal ogg; do
-            echo "=== logs/$n.log errors ==="
-            grep -n -E 'error|Error|fatal|No such' logs/$n.log | head -12
-            echo "--- tail ---"; tail -n 6 logs/$n.log
-          done
           exit 0
 
       - name: Copy assets and build APK
@@ -152,6 +145,39 @@ jobs:
           echo $? > $GITHUB_WORKSPACE/status.txt
           exit 0
 
+      - name: Inspect APK (compact)
+        if: always()
+        run: |
+          set +e
+          APK=$(find ac/source/android/app/build/outputs -name '*.apk' | head -1)
+          echo "APK: $APK"; ls -la "$APK"
+          echo "=== manifest basics ==="
+          $ANDROID_HOME/build-tools/30.0.3/aapt dump badging "$APK" | grep -E "package:|sdkVersion|targetSdk|native-code|launchable" 
+          echo "=== native libs inside APK ==="
+          unzip -l "$APK" | grep -E ' lib/'
+          echo "=== number of asset files inside APK ==="
+          unzip -l "$APK" | grep -c ' assets/'
+          echo "=== assets top folders (count) ==="
+          unzip -l "$APK" | awk '{print $4}' | grep '^assets/' | cut -d/ -f1-2 | sort | uniq -c | sort -rn | head -12
+          echo "=== NEEDED libs of each .so ==="
+          mkdir -p x && (cd x && unzip -o -q "../$APK" 'lib/*')
+          RE=$ANDROID_HOME/ndk/$NDKV/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
+          for f in x/lib/arm64-v8a/*.so; do echo "-- $(basename $f)"; $RE -d "$f" | grep NEEDED | sed 's/.*Shared library: //'; done
+          echo "=== copyassets log (tail) ==="; tail -n 15 logs/assets.log
+          exit 0
+
+      - name: Show Java sources
+        if: always()
+        run: |
+          set +e
+          J=ac/source/android/app/src/main/java
+          echo "=== library names SDL will load ==="
+          grep -rn -E 'getLibraries|loadLibrary|"SDL2|"main"|"openal|"ogg|"vorbis|c\+\+_shared' $J | head -20
+          echo "=== LaunchActivity.java ==="; cat $J/net/cubers/assaultcube/LaunchActivity.java | head -120
+          echo "=== AssetExporter.java ==="; head -140 $J/net/cubers/assaultcube/AssetExporter.java
+          echo "=== AssaultCubeActivity.java ==="; head -90 $J/net/cubers/assaultcube/AssaultCubeActivity.java
+          exit 0
+
       - name: Collect APK
         if: always()
         run: |
@@ -160,9 +186,7 @@ jobs:
           cp status.txt apk-out/ 2>/dev/null || true
           tar czf apk-out/logs.tgz logs 2>/dev/null || true
           echo "=== STATUS ==="; cat status.txt 2>/dev/null || echo "no status"
-          echo "=== APK ==="; ls -la apk-out
-          echo "=== ERRORS ==="
-          grep -n -E 'error:|FAILED|What went wrong|undefined reference|fatal error|No such file|Execution failed|cannot find' logs/gradle.log 2>/dev/null | head -30 || true
+          ls -la apk-out
 
       - name: Upload APK
         if: always()
