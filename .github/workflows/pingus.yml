@@ -1,71 +1,53 @@
-name: Pingus Android build
+name: AC recon
 
 on:
   workflow_dispatch:
 
 jobs:
-  build:
+  recon:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 20
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/lib/android || true
-          df -h /
-
-      - name: Install Nix
-        uses: cachix/install-nix-action@v30
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            accept-flake-config = true
-
-      - name: Clone Pingus
-        run: |
-          git config --global url."https://github.com/".insteadOf "git://github.com/"
-          git clone --recursive --depth 1 https://github.com/Pingus/pingus.git pingus
-
-      - name: Build APK with Nix
-        env:
-          NIXPKGS_ALLOW_UNFREE: "1"
+      - name: Branches and clone
         run: |
           set +e
-          cd pingus
-          nix build ".#pingus-android" --impure -L -o result > ../nix.log 2>&1
-          echo $? > ../status.txt
+          echo "=== remote branches ==="
+          git ls-remote --heads https://github.com/assaultcube/AC.git
+          git clone --depth 1 -b acmobile https://github.com/assaultcube/AC.git ac
+          cd ac && git log -1 --oneline
           exit 0
 
-      - name: Collect APK
+      - name: Structure
         if: always()
         run: |
-          mkdir -p apk-out
-          find -L pingus/result* -name '*.apk' -exec cp {} apk-out/ \; 2>/dev/null || true
-          cp status.txt apk-out/ 2>/dev/null || true
-          gzip -c nix.log > apk-out/nix.log.gz 2>/dev/null || true
-          echo "=== STATUS ==="
-          cat status.txt 2>/dev/null || echo "no status"
-          echo "=== APK ==="
-          ls -la apk-out
-          echo "=== ERRORS ==="
-          grep -n -E 'error:|Error [0-9]|FAILED|fatal|undefined reference|No such file|not found|hash mismatch|unfree|license' nix.log | head -40 || true
-          echo "=== nix.log last 40 ==="
-          tail -n 40 nix.log || true
+          set +e
+          cd ac
+          echo "=== top-level ==="; ls -la
+          echo "=== source/android tree ==="
+          find source/android -not -path '*/res/*' -not -path '*/.git/*' | head -120
+          echo "=== lib dir ==="; ls -laR source/android/app/src/main/cpp/lib 2>&1 | head -40
+          echo "=== sizes ==="; du -sh source packages 2>&1
+          echo "=== gradlew? ==="; find . -name 'gradlew*' -o -name 'gradle-wrapper.properties' | head
+          exit 0
 
-      - name: Upload APK
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pingus-apk
-          path: apk-out/
-          if-no-files-found: warn
-
-      - name: Check result
+      - name: Build files
         if: always()
         run: |
-          if ls apk-out/*.apk > /dev/null 2>&1; then
-            echo "APK mila"
-          else
-            echo "APK nahi bana"
-            exit 1
-          fi
+          set +e
+          cd ac/source/android
+          for f in settings.gradle build.gradle gradle.properties app/build.gradle app/src/main/AndroidManifest.xml; do
+            echo "=== $f ==="; cat "$f" 2>&1 | head -120
+          done
+          exit 0
+
+      - name: CMake and copyassets
+        if: always()
+        run: |
+          set +e
+          cd ac/source/android
+          echo "=== CMakeLists.txt ==="; find . -name CMakeLists.txt | head
+          cat app/src/main/cpp/CMakeLists.txt 2>&1 | head -200
+          echo "=== copyassets.bat ==="; cat copyassets.bat 2>&1
+          echo "=== README (branch) ==="; head -80 ../../README.md 2>&1
+          exit 0
           
