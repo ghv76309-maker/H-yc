@@ -1,4 +1,4 @@
-name: Pingus recon
+name: Pingus recon 2
 
 on:
   workflow_dispatch:
@@ -8,40 +8,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Clone Pingus with submodules
+      - name: Clone Pingus
         run: |
           git config --global url."https://github.com/".insteadOf "git://github.com/"
           git clone --recursive --depth 1 https://github.com/Pingus/pingus.git pingus
-          cd pingus
-          git log -1 --oneline
 
-      - name: Recon
+      - name: Android README
         if: always()
         run: |
           set +e
           cd pingus
-          {
-            echo "=== top-level ==="; ls -la
-            echo "=== .gitmodules ==="; cat .gitmodules 2>&1
-            echo "=== external dir ==="; ls external 2>&1 | head -30
-            echo "=== CMakeLists.txt ==="
-            grep -n -i -E 'project\(|cmake_minimum|find_package|pkg_check|pkg_search|option\(|add_subdirectory|add_executable|add_library|target_link' CMakeLists.txt 2>&1 | head -60
-            echo "=== src top-level ==="; ls src 2>&1 | head -50
-            echo "=== main file ==="; grep -rln 'int main' src 2>&1 | head
-            echo "=== android mentions ==="; grep -rli 'android' --include=*.cpp --include=*.hpp --include=*.txt --include=*.cmake --include=*.md . 2>/dev/null | head -20
-            echo "=== includes (counts) ==="
-            for k in 'sigc' 'fmt/' 'glm/' 'boost' 'json/json.h' 'SDL_image' 'SDL_mixer' 'SDL_ttf' 'SDL_opengl' 'GL/gl'; do
-              echo "$k: $(grep -rl "$k" src 2>/dev/null | wc -l) files"
-            done
-            echo "=== data dir ==="; ls data 2>&1 | head -30; du -sh data 2>&1
-            echo "=== path handling ==="; grep -rn -i -E 'getenv\("HOME"\)|SDL_GetPrefPath|SDL_GetBasePath|PREFIX|DATADIR' src 2>&1 | head -25
-          } > ../recon.txt 2>&1
-          cat ../recon.txt
+          echo "=== mk/android tree ==="; find mk/android -type f | head -50
+          echo "=== mk/android/README.md ==="; cat mk/android/README.md
           exit 0
 
-      - name: Upload recon
+      - name: Android SOUND and CMake android parts
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pingus-recon
-          path: recon.txt
+        run: |
+          set +e
+          cd pingus
+          echo "=== mk/android/SOUND.md ==="; head -80 mk/android/SOUND.md
+          echo "=== CMakeLists.txt: android/GLES/SDL lines ==="
+          grep -n -i -E 'android|GLES|SDL3|ANDROID_|EMSCRIPTEN|PINGUS_SDL_LIBS' CMakeLists.txt | head -60
+          echo "=== AGENTS.md android lines ==="
+          grep -n -i 'android' AGENTS.md | head -30
+          echo "=== README.md android lines ==="
+          grep -n -i 'android' README.md | head -20
+          exit 0
