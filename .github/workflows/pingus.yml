@@ -1,53 +1,183 @@
-name: AC recon
+name: AC Android build
 
 on:
   workflow_dispatch:
 
+env:
+  ABI: arm64-v8a
+  API: "24"
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
 jobs:
-  recon:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 150
     steps:
-      - name: Branches and clone
+      - name: Free disk space
         run: |
-          set +e
-          echo "=== remote branches ==="
-          git ls-remote --heads https://github.com/assaultcube/AC.git
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Clone AssaultCube (acmobile)
+        run: |
+          mkdir -p logs
           git clone --depth 1 -b acmobile https://github.com/assaultcube/AC.git ac
           cd ac && git log -1 --oneline
+          echo "JAVA11=$JAVA_HOME_11_X64  JAVA17=$JAVA_HOME_17_X64"
+
+      - name: Install SDK pieces
+        run: |
+          SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          yes | $SDKM --licenses > /dev/null || true
+          $SDKM "platforms;android-30" "build-tools;30.0.3" "ndk;21.3.6528147" "cmake;3.10.2.4988404"
+          ls $ANDROID_HOME/ndk
+
+      - name: Build GL4ES
+        run: |
+          set +e
+          L=$GITHUB_WORKSPACE/logs
+          NDK=${ANDROID_NDK_LATEST_HOME:-$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)}
+          echo "NDK for deps: $NDK"
+          OUT=$GITHUB_WORKSPACE/ac/source/android/app/src/main/cpp/lib/gl4es/$ABI
+          mkdir -p $OUT
+          git clone --depth 1 -b v1.1.5 https://github.com/ptitseb/gl4es.git gl4es > $L/gl4es.log 2>&1 || git clone --depth 1 https://github.com/ptitseb/gl4es.git gl4es >> $L/gl4es.log 2>&1
+          cd gl4es
+          cmake -S . -B b -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release -DNOX11=ON -DSTATICLIB=ON -DDEFAULT_ES=2 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >> $L/gl4es.log 2>&1
+          cmake --build b >> $L/gl4es.log 2>&1
+          echo "gl4es build exit=$?"
+          find b -name 'libGL.a' -exec cp {} $OUT/ \;
+          ls -la $OUT
+          grep -n -E 'error|Error' $L/gl4es.log | head -15
+          tail -n 8 $L/gl4es.log
           exit 0
 
-      - name: Structure
+      - name: Build SDL2 and SDL2_image
+        run: |
+          set +e
+          L=$GITHUB_WORKSPACE/logs
+          NDK=${ANDROID_NDK_LATEST_HOME:-$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)}
+          LIB=$GITHUB_WORKSPACE/ac/source/android/app/src/main/cpp/lib
+          mkdir -p $LIB/sdl2/$ABI $LIB/sdl_image/$ABI sdlbuild/jni
+          cd sdlbuild
+          git clone --depth 1 -b release-2.0.14 https://github.com/libsdl-org/SDL.git jni/SDL2 > $L/sdl.log 2>&1
+          git clone --depth 1 -b release-2.0.5 https://github.com/libsdl-org/SDL_image.git jni/SDL2_image >> $L/sdl.log 2>&1
+          (cd jni/SDL2_image/external && ./download.sh) >> $L/sdl.log 2>&1
+          sed -i 's/SUPPORT_WEBP := true/SUPPORT_WEBP := false/' jni/SDL2_image/Android.mk
+          printf 'include $(call all-subdir-makefiles)\n' > jni/Android.mk
+          printf 'APP_ABI := %s\nAPP_PLATFORM := android-%s\nAPP_MODULES := SDL2 SDL2_image\nAPP_STL := c++_static\n' "$ABI" "$API" > jni/Application.mk
+          $NDK/ndk-build -j$(nproc) >> $L/sdl.log 2>&1
+          echo "ndk-build exit=$?"
+          cp libs/$ABI/libSDL2.so $LIB/sdl2/$ABI/
+          cp libs/$ABI/libSDL2_image.so $LIB/sdl_image/$ABI/
+          ls -la $LIB/sdl2/$ABI $LIB/sdl_image/$ABI
+          grep -n -E 'error:|Error [0-9]|No such file' $L/sdl.log | head -15
+          tail -n 8 $L/sdl.log
+          exit 0
+
+      - name: Build OpenAL Soft
+        run: |
+          set +e
+          L=$GITHUB_WORKSPACE/logs
+          NDK=${ANDROID_NDK_LATEST_HOME:-$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)}
+          OUT=$GITHUB_WORKSPACE/ac/source/android/app/src/main/cpp/lib/openal/$ABI
+          mkdir -p $OUT
+          git clone --depth 1 -b 1.21.1 https://github.com/kcat/openal-soft.git openal-soft > $L/openal.log 2>&1
+          cd openal-soft
+          cmake -S . -B b -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$API -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DLIBTYPE=SHARED -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_TESTS=OFF -DALSOFT_INSTALL=OFF -DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >> $L/openal.log 2>&1
+          cmake --build b >> $L/openal.log 2>&1
+          echo "openal build exit=$?"
+          find b -name 'libopenal.so*' -exec cp {} $OUT/libopenal.so \; 
+          cp $NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so $OUT/
+          ls -la $OUT
+          grep -n -E 'error|Error' $L/openal.log | head -15
+          tail -n 8 $L/openal.log
+          exit 0
+
+      - name: Build Ogg and Vorbis
+        run: |
+          set +e
+          L=$GITHUB_WORKSPACE/logs
+          NDK=${ANDROID_NDK_LATEST_HOME:-$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)}
+          OUT=$GITHUB_WORKSPACE/ac/source/android/app/src/main/cpp/lib/oggvorbis/$ABI
+          mkdir -p $OUT
+          ROOT=$PWD/oggroot
+          TC=$NDK/build/cmake/android.toolchain.cmake
+          CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android$API-clang
+          git clone --depth 1 -b v1.3.5 https://github.com/xiph/ogg.git ogg > $L/ogg.log 2>&1
+          git clone --depth 1 -b v1.3.7 https://github.com/xiph/vorbis.git vorbis >> $L/ogg.log 2>&1
+          cmake -S ogg -B ogg/b -G Ninja -DCMAKE_TOOLCHAIN_FILE=$TC -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON -DINSTALL_DOCS=OFF -DCMAKE_INSTALL_PREFIX=$ROOT -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >> $L/ogg.log 2>&1
+          cmake --build ogg/b >> $L/ogg.log 2>&1
+          cmake --install ogg/b >> $L/ogg.log 2>&1
+          echo "ogg exit=$?"
+          cmake -S vorbis -B vorbis/b -G Ninja -DCMAKE_TOOLCHAIN_FILE=$TC -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_PREFIX_PATH=$ROOT -DCMAKE_FIND_ROOT_PATH=$ROOT -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >> $L/ogg.log 2>&1
+          cmake --build vorbis/b >> $L/ogg.log 2>&1
+          echo "vorbis exit=$?"
+          cp $ROOT/lib/libogg.so $OUT/
+          # one libvorbis.so containing vorbis + vorbisfile
+          $CC -shared -o $OUT/libvorbis.so -Wl,--whole-archive vorbis/b/lib/libvorbis.a vorbis/b/lib/libvorbisfile.a -Wl,--no-whole-archive -L$ROOT/lib -logg -lm >> $L/ogg.log 2>&1
+          echo "link exit=$?"
+          ls -la $OUT
+          grep -n -E 'error|Error' $L/ogg.log | head -15
+          tail -n 8 $L/ogg.log
+          exit 0
+
+      - name: Show libs, headers, copyassets
         if: always()
         run: |
           set +e
-          cd ac
-          echo "=== top-level ==="; ls -la
-          echo "=== source/android tree ==="
-          find source/android -not -path '*/res/*' -not -path '*/.git/*' | head -120
-          echo "=== lib dir ==="; ls -laR source/android/app/src/main/cpp/lib 2>&1 | head -40
-          echo "=== sizes ==="; du -sh source packages 2>&1
-          echo "=== gradlew? ==="; find . -name 'gradlew*' -o -name 'gradle-wrapper.properties' | head
+          cd ac/source
+          echo "=== lib tree ==="; find android/app/src/main/cpp/lib -type f | sort
+          echo "=== source/include (top) ==="; ls include | head -40
+          echo "=== CMakeLists.txt rest (link part) ==="
+          sed -n '120,400p' android/app/src/main/cpp/CMakeLists.txt
+          echo "=== gradle-wrapper.properties ==="; cat android/gradle/wrapper/gradle-wrapper.properties
+          echo "=== copyassets.sh ==="; cat android/copyassets.sh
           exit 0
 
-      - name: Build files
-        if: always()
+      - name: Copy assets and build APK
         run: |
           set +e
           cd ac/source/android
-          for f in settings.gradle build.gradle gradle.properties app/build.gradle app/src/main/AndroidManifest.xml; do
-            echo "=== $f ==="; cat "$f" 2>&1 | head -120
-          done
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          sed -i 's/jcenter()/mavenCentral()/' build.gradle
+          sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" app/build.gradle
+          chmod +x gradlew copyassets.sh
+          ./copyassets.sh > $GITHUB_WORKSPACE/logs/assets.log 2>&1
+          echo "copyassets exit=$?"
+          export JAVA_HOME=$JAVA_HOME_11_X64
+          ./gradlew assembleDebug --no-daemon --stacktrace > $GITHUB_WORKSPACE/logs/gradle.log 2>&1
+          echo $? > $GITHUB_WORKSPACE/status.txt
           exit 0
 
-      - name: CMake and copyassets
+      - name: Collect APK
         if: always()
         run: |
-          set +e
-          cd ac/source/android
-          echo "=== CMakeLists.txt ==="; find . -name CMakeLists.txt | head
-          cat app/src/main/cpp/CMakeLists.txt 2>&1 | head -200
-          echo "=== copyassets.bat ==="; cat copyassets.bat 2>&1
-          echo "=== README (branch) ==="; head -80 ../../README.md 2>&1
-          exit 0
-          
+          mkdir -p apk-out
+          find ac/source/android/app/build/outputs -name '*.apk' -exec cp {} apk-out/ \; 2>/dev/null || true
+          cp status.txt apk-out/ 2>/dev/null || true
+          tar czf apk-out/logs.tgz logs 2>/dev/null || true
+          echo "=== STATUS ==="; cat status.txt 2>/dev/null || echo "no status"
+          echo "=== APK ==="; ls -la apk-out
+          echo "=== ERRORS ==="
+          grep -n -E 'error:|FAILED|What went wrong|undefined reference|fatal error|No such file|Execution failed|cannot find' logs/gradle.log | head -40 || true
+          echo "=== gradle.log last 40 ==="; tail -n 40 logs/gradle.log || true
+
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ac-apk
+          path: apk-out/
+          if-no-files-found: warn
+
+      - name: Check result
+        if: always()
+        run: |
+          if ls apk-out/*.apk > /dev/null 2>&1; then
+            echo "APK mila"
+          else
+            echo "APK nahi bana"
+            exit 1
+          fi
