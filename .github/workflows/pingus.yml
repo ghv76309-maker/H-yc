@@ -1,4 +1,4 @@
-name: Pingus recon 2
+name: Pingus recon 3
 
 on:
   workflow_dispatch:
@@ -13,25 +13,38 @@ jobs:
           git config --global url."https://github.com/".insteadOf "git://github.com/"
           git clone --recursive --depth 1 https://github.com/Pingus/pingus.git pingus
 
-      - name: Android README
+      - name: build-apk.sh
         if: always()
         run: |
           set +e
-          cd pingus
-          echo "=== mk/android tree ==="; find mk/android -type f | head -50
-          echo "=== mk/android/README.md ==="; cat mk/android/README.md
+          cd pingus/mk/android
+          echo "=== build-apk.sh ==="; cat scripts/build-apk.sh
           exit 0
 
-      - name: Android SOUND and CMake android parts
+      - name: build-sdl-libs.sh and install-sdl-libs.sh
+        if: always()
+        run: |
+          set +e
+          cd pingus/mk/android
+          echo "=== build-sdl-libs.sh ==="; cat scripts/build-sdl-libs.sh
+          echo "=== install-sdl-libs.sh ==="; cat scripts/install-sdl-libs.sh
+          exit 0
+
+      - name: Android.mk, Manifest, build-audio-libs.sh
+        if: always()
+        run: |
+          set +e
+          cd pingus/mk/android
+          echo "=== app/jni/Android.mk ==="; cat app/jni/Android.mk
+          echo "=== app/AndroidManifest.xml ==="; cat app/AndroidManifest.xml
+          echo "=== build-audio-libs.sh ==="; cat scripts/build-audio-libs.sh
+          exit 0
+
+      - name: Versions from nix/android.nix
         if: always()
         run: |
           set +e
           cd pingus
-          echo "=== mk/android/SOUND.md ==="; head -80 mk/android/SOUND.md
-          echo "=== CMakeLists.txt: android/GLES/SDL lines ==="
-          grep -n -i -E 'android|GLES|SDL3|ANDROID_|EMSCRIPTEN|PINGUS_SDL_LIBS' CMakeLists.txt | head -60
-          echo "=== AGENTS.md android lines ==="
-          grep -n -i 'android' AGENTS.md | head -30
-          echo "=== README.md android lines ==="
-          grep -n -i 'android' README.md | head -20
+          echo "=== nix/android.nix (url/rev/version/hash lines) ==="
+          grep -n -i -E 'version|url|rev|tag|owner|repo|ndk|platform|build-tools|sdk|api' nix/android.nix | head -60
           exit 0
