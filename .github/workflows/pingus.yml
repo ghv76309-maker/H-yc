@@ -16,27 +16,31 @@ jobs:
           git log -1 --oneline
 
       - name: Recon
+        if: always()
         run: |
+          set +e
           cd pingus
           {
             echo "=== top-level ==="; ls -la
             echo "=== .gitmodules ==="; cat .gitmodules 2>&1
             echo "=== external dir ==="; ls external 2>&1 | head -30
-            echo "=== CMakeLists.txt: find_package / pkg / options / project ==="
-            grep -n -i -E 'project\(|cmake_minimum|find_package|pkg_check|pkg_search|option\(|add_subdirectory|add_executable|add_library|target_link' CMakeLists.txt | head -60
-            echo "=== src top-level dirs ==="; ls src | head -50
-            echo "=== main file ==="; grep -rln 'int main' src | head
+            echo "=== CMakeLists.txt ==="
+            grep -n -i -E 'project\(|cmake_minimum|find_package|pkg_check|pkg_search|option\(|add_subdirectory|add_executable|add_library|target_link' CMakeLists.txt 2>&1 | head -60
+            echo "=== src top-level ==="; ls src 2>&1 | head -50
+            echo "=== main file ==="; grep -rln 'int main' src 2>&1 | head
             echo "=== android mentions ==="; grep -rli 'android' --include=*.cpp --include=*.hpp --include=*.txt --include=*.cmake --include=*.md . 2>/dev/null | head -20
             echo "=== includes (counts) ==="
             for k in 'sigc' 'fmt/' 'glm/' 'boost' 'json/json.h' 'SDL_image' 'SDL_mixer' 'SDL_ttf' 'SDL_opengl' 'GL/gl'; do
               echo "$k: $(grep -rl "$k" src 2>/dev/null | wc -l) files"
             done
-            echo "=== data dir ==="; ls data | head -30; du -sh data 2>&1
-            echo "=== path / home dir handling ==="; grep -rn -i -E 'getenv\("HOME"\)|SDL_GetPrefPath|SDL_GetBasePath|PREFIX|DATADIR' src | head -25
+            echo "=== data dir ==="; ls data 2>&1 | head -30; du -sh data 2>&1
+            echo "=== path handling ==="; grep -rn -i -E 'getenv\("HOME"\)|SDL_GetPrefPath|SDL_GetBasePath|PREFIX|DATADIR' src 2>&1 | head -25
           } > ../recon.txt 2>&1
           cat ../recon.txt
+          exit 0
 
       - name: Upload recon
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pingus-recon
